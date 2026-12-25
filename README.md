@@ -36,11 +36,11 @@ Subtítulos en tiempo real para la radio policial de GTA VI. El mod escucha los 
 4. Abre el juego con normalidad.
 
 **Uso**
-- Pulsa `Insert` para abrir o cerrar el menú de ajustes.
+- Pulsa `F7` para abrir o cerrar el menú de ajustes.
 - Arriba/Abajo eligen la opción; Izquierda/Derecha cambian el valor y lo guardan en `plugins\radio_subtitles.ini`.
 - `Language` cambia el idioma; `Enabled` activa o desactiva los subtítulos; `Size`, `X`, `Y`, `Color` y `Panel` ajustan la apariencia; `Prefix` añade `[RADIO]`; `History` muestra el mensaje anterior mientras siga vigente; `Estilo del juego` usa los subtítulos nativos del juego; `También sin búsqueda` muestra avisos aunque no te busque la policía; `Reset` restaura los valores predeterminados.
-- Otros mods (por ejemplo, un menú de ajustes nativo) pueden cambiar estos ajustes con el evento VISE `radio_subtitles.set`, y desactivar el atajo `Insert` con `menu_shortcut = false`. Las claves aceptadas están en `radio_subtitles.luau`, encima de `apply_external`.
-- Idiomas incluidos: inglés original, español de España, francés, alemán, italiano, portugués de Brasil, ruso e hindi. `Auto` intenta detectar el idioma del juego y puede recurrir al español.
+- Otros mods (por ejemplo, un menú de ajustes nativo) pueden cambiar estos ajustes con el evento VISE `radio_subtitles.set`, y desactivar el atajo `F7` con `menu_shortcut = false`. Las claves aceptadas están en `radio_subtitles.luau`, encima de `apply_external`.
+- Idiomas incluidos: inglés original, español de España, francés, alemán, italiano, portugués de Brasil, ruso e hindi. Los packs se instalan en `plugins\radio_subtitles\lang\`; una versión anterior en `plugins\lang\` sigue leyéndose durante esta versión. `Auto` (o un valor vacío) usa el idioma del juego si no es `auto`/`default`, si no el idioma de Windows, y si no hay pack coincidente usa inglés (`en-US`). Si el pack elegido no está, el menú muestra el idioma de respaldo. El ruso usa `scripts\fonts\radio_ru.ttf`.
 - El menú está en español, inglés, francés, portugués, alemán e italiano; con el juego en ruso o hindi el menú usa inglés como respaldo.
 - Los subtítulos se muestran cuando el juego reproduce avisos de la central y respuestas de unidades. Algunas respuestas pregrabadas de agentes pueden no aparecer; las frases compuestas pueden contener errores o conservar palabras en inglés. La duración en pantalla se estima según el texto.
 
@@ -67,11 +67,11 @@ Real-time police radio subtitles for GTA VI. The mod listens to the game's playb
 4. Launch the game normally.
 
 **Usage**
-- Press `Insert` to open or close the settings menu.
+- Press `F7` to open or close the settings menu.
 - Up/Down select an option; Left/Right change the value and save it to `plugins\radio_subtitles.ini`.
 - `Language` switches language; `Enabled` turns subtitles on/off; `Size`, `X`, `Y`, `Color` and `Panel` adjust appearance; `Prefix` adds `[RADIO]`; `History` shows the previous message while still relevant; `Game subtitle style` uses the game's native subtitles; `Even when not wanted` shows radio lines even when not wanted; `Reset` restores defaults.
-- Other mods (for example a native settings menu) can change these settings with the VISE event `radio_subtitles.set`, and turn the `Insert` shortcut off with `menu_shortcut = false`. The accepted keys are listed in `radio_subtitles.luau`, above `apply_external`.
-- Included languages: original English, European Spanish, French, German, Italian, Brazilian Portuguese, Russian and Hindi. `Auto` tries to detect the game language and may fall back to Spanish.
+- Other mods (for example a native settings menu) can change these settings with the VISE event `radio_subtitles.set`, and turn the `F7` shortcut off with `menu_shortcut = false`. The accepted keys are listed in `radio_subtitles.luau`, above `apply_external`.
+- Included languages: original English, European Spanish, French, German, Italian, Brazilian Portuguese, Russian and Hindi. Packs install to `plugins\radio_subtitles\lang\`; packs left in `plugins\lang\` are still read for this release. `Auto` (or an empty value) uses the game language when it is not `auto`/`default`, otherwise the Windows UI language, otherwise English (`en-US`). If the chosen pack is missing, the menu shows the fallback language. Russian uses `scripts\fonts\radio_ru.ttf`.
 - The menu is available in Spanish, English, French, Portuguese, German and Italian; with the game in Russian or Hindi the menu falls back to English.
 - Subtitles appear for dispatch messages and unit replies played by the game. Some pre-recorded agent lines may be missing; combined phrases can contain errors or English words. On-screen duration is estimated from the text.
 

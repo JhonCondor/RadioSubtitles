@@ -4,7 +4,7 @@
 -- Reads subtitle lines and available languages from radio_subtitles.asi via the
 -- RSB1 mailbox page at 0x20000000000, and persists user settings via vise.storage.
 --
--- Press INSERT in-game to open the settings menu (navigate with Up/Down/Left/Right).
+-- Press F7 in-game to open the settings menu (navigate with Up/Down/Left/Right).
 
 local MOD_VERSION = "v1.1"
 
@@ -64,6 +64,7 @@ type SubtitleEntry = {
 local mailbox_addr: number? = nil
 local history: { SubtitleEntry } = {}
 local font_cache: { [number]: any } = {}
+local ru_font_warned = false
 local NOW = 0
 local enabled = true
 local last_seq = 0
@@ -75,11 +76,14 @@ local last_audible_log: boolean? = nil
 local avail_langs: { string } = { "auto", "es-ES", "en-US" }
 local lang_idx = 1
 local color_preset_idx = 1
--- false: Insert / LB + D-pad down no longer open the settings page. Settings
+-- false: F7 / LB + D-pad down no longer open the settings page. Settings
 -- then come only from the "radio_subtitles.set" event.
 local menu_shortcut = true
+local storage_failed = false
+local legacy_menu_open = false
+local VK_F7 = 0x76
 
--- Keyboard navigation while INSERT menu is open (zero mouse needed, zero ImGui widget conflicts)
+-- Keyboard navigation while the F7 menu is open (zero mouse needed, zero ImGui widget conflicts)
 local VK_UP = 0x26
 local VK_DOWN = 0x28
 local VK_LEFT = 0x25
@@ -108,7 +112,7 @@ local UI_STRINGS: { [string]: { [string]: string } } = {
         all_radio = "Tambien sin busqueda",
         desc_all_radio = "Muestra tambien los avisos que se oyen cuando la policia no te busca.",
         title = "Radio Subtitles " .. MOD_VERSION .. " - Ajustes",
-        hint = "Arriba/Abajo: elegir  |  Izq/Der: cambiar  |  Insert: cerrar",
+        hint = "Arriba/Abajo: elegir  |  Izq/Der: cambiar  |  F7: cerrar",
         status_ok = "Estado: Conectado",
         status_wait = "Estado: Esperando radio_subtitles.asi...",
         enable = "Subtitulos activos",
@@ -153,7 +157,7 @@ local UI_STRINGS: { [string]: { [string]: string } } = {
         all_radio = "Even when not wanted",
         desc_all_radio = "Also show the radio you hear while the police are not after you.",
         title = "Radio Subtitles " .. MOD_VERSION .. " - Settings",
-        hint = "Up/Down: select  |  Left/Right: change  |  Insert: close",
+        hint = "Up/Down: select  |  Left/Right: change  |  F7: close",
         status_ok = "Status: Connected",
         status_wait = "Status: Waiting for radio_subtitles.asi...",
         enable = "Subtitles enabled",
@@ -198,7 +202,7 @@ local UI_STRINGS: { [string]: { [string]: string } } = {
         all_radio = "Meme sans etre recherche",
         desc_all_radio = "Affiche aussi les messages entendus quand la police ne te cherche pas.",
         title = "Radio Subtitles " .. MOD_VERSION .. " - Parametres",
-        hint = "Haut/Bas: choisir  |  Gauche/Droite: regler  |  Insert: fermer",
+        hint = "Haut/Bas: choisir  |  Gauche/Droite: regler  |  F7: fermer",
         status_ok = "Statut : Connecte",
         status_wait = "Statut : En attente de radio_subtitles.asi...",
         enable = "Sous-titres actifs",
@@ -243,7 +247,7 @@ local UI_STRINGS: { [string]: { [string]: string } } = {
         all_radio = "Mesmo sem ser procurado",
         desc_all_radio = "Mostra tambem os avisos ouvidos quando a policia nao procura voce.",
         title = "Radio Subtitles " .. MOD_VERSION .. " - Configuracoes",
-        hint = "Cima/Baixo: escolher  |  Esq/Dir: mudar  |  Insert: fechar",
+        hint = "Cima/Baixo: escolher  |  Esq/Dir: mudar  |  F7: fechar",
         status_ok = "Status: Conectado",
         status_wait = "Status: Aguardando radio_subtitles.asi...",
         enable = "Legendas ativas",
@@ -288,7 +292,7 @@ local UI_STRINGS: { [string]: { [string]: string } } = {
         all_radio = "Auch ohne Fahndung",
         desc_all_radio = "Zeigt auch den Funk, den man hort, wenn die Polizei dich nicht sucht.",
         title = "Radio Subtitles " .. MOD_VERSION .. " - Einstellungen",
-        hint = "Hoch/Runter: wahlen  |  Links/Rechts: andern  |  Insert: zu",
+        hint = "Hoch/Runter: wahlen  |  Links/Rechts: andern  |  F7: zu",
         status_ok = "Status: Verbunden",
         status_wait = "Status: Warte auf radio_subtitles.asi...",
         enable = "Untertitel aktiv",
@@ -333,7 +337,7 @@ local UI_STRINGS: { [string]: { [string]: string } } = {
         all_radio = "Anche se non ricercato",
         desc_all_radio = "Mostra anche i messaggi che senti quando la polizia non ti cerca.",
         title = "Radio Subtitles " .. MOD_VERSION .. " - Impostazioni",
-        hint = "Su/Giu: scegli  |  Sin/Des: cambia  |  Insert: chiudi",
+        hint = "Su/Giu: scegli  |  Sin/Des: cambia  |  F7: chiudi",
         status_ok = "Stato: Connesso",
         status_wait = "Stato: In attesa di radio_subtitles.asi...",
         enable = "Sottotitoli attivi",
@@ -389,22 +393,43 @@ local function apply_color_idx(idx: number)
     CONFIG.r, CONFIG.g, CONFIG.b = c.r, c.g, c.b
 end
 
-local function save_storage()
+local function language_is_fallback(): boolean
+    local chosen = CONFIG.language or "auto"
+    local active = CONFIG.active_lang or ""
+    return chosen ~= "auto" and active ~= "" and active ~= chosen
+end
+
+local function save_storage(): boolean
+    storage_failed = false
     if vise.storage == nil or vise.storage.set == nil then
-        return
+        storage_failed = true
+        return false
     end
-    pcall(vise.storage.set, "rs_x", tostring(CONFIG.x_frac))
-    pcall(vise.storage.set, "rs_y", tostring(CONFIG.y_frac))
-    pcall(vise.storage.set, "rs_fidx", tostring(CONFIG.font_size_idx))
-    pcall(vise.storage.set, "rs_bg", tostring(CONFIG.bg_opacity))
-    pcall(vise.storage.set, "rs_cidx", tostring(color_preset_idx))
-    pcall(vise.storage.set, "rs_2l", if CONFIG.two_lines then "1" else "0")
-    pcall(vise.storage.set, "rs_pre", if CONFIG.show_prefix then "1" else "0")
-    pcall(vise.storage.set, "rs_en", if enabled then "1" else "0")
-    pcall(vise.storage.set, "rs_game", if CONFIG.game_style then "1" else "0")
-    pcall(vise.storage.set, "rs_all", if CONFIG.all_radio then "1" else "0")
-    pcall(vise.storage.set, "rs_key", if menu_shortcut then "1" else "0")
-    pcall(vise.storage.set, "rs_lang", CONFIG.language)
+    local function set_key(key: string, value: string)
+        local ok = pcall(vise.storage.set, key, value)
+        if not ok then
+            storage_failed = true
+        end
+    end
+    set_key("rs_x", tostring(CONFIG.x_frac))
+    set_key("rs_y", tostring(CONFIG.y_frac))
+    set_key("rs_fidx", tostring(CONFIG.font_size_idx))
+    set_key("rs_bg", tostring(CONFIG.bg_opacity))
+    set_key("rs_cidx", tostring(color_preset_idx))
+    set_key("rs_2l", if CONFIG.two_lines then "1" else "0")
+    set_key("rs_pre", if CONFIG.show_prefix then "1" else "0")
+    set_key("rs_en", if enabled then "1" else "0")
+    set_key("rs_game", if CONFIG.game_style then "1" else "0")
+    set_key("rs_all", if CONFIG.all_radio then "1" else "0")
+    set_key("rs_key", if menu_shortcut then "1" else "0")
+    set_key("rs_lang", CONFIG.language)
+    if vise.storage.get ~= nil then
+        local ok_l, lv = pcall(vise.storage.get, "rs_lang")
+        if not ok_l or lv ~= CONFIG.language then
+            storage_failed = true
+        end
+    end
+    return not storage_failed
 end
 
 local function load_storage()
@@ -606,15 +631,16 @@ local function get_font(px: number, ru: boolean?): number?
     local key = if ru then -px else px
     local cached = font_cache[key]
     if cached ~= nil then
-        return cached or nil
+        return cached
     end
     local ok, loaded = pcall(vise.ui.load_font, if ru then "fonts/radio_ru.ttf" else CONFIG.font, px)
     if ok and loaded then
         font_cache[key] = loaded
         return loaded
     end
-    if ru then
-        font_cache[key] = false -- optional file: do not look for it every frame
+    if ru and not ru_font_warned then
+        ru_font_warned = true
+        vise.log("radio_subtitles: fonts/radio_ru.ttf failed to load")
     end
     return nil
 end
@@ -729,8 +755,10 @@ local function read_mailbox(): (number?, string?, number?, number?, number?, boo
                     local cseq = buffer.readu32(buf, 0x304)
                     if cseq ~= last_asi_cfg_seq then
                         last_asi_cfg_seq = cseq
+                        local cfg_lang = read_cstr(buf, 0x334, 32)
                         local act_lang = read_cstr(buf, 0x354, 32)
                         local avail_str = read_cstr(buf, 0x374, 256)
+                        if cfg_lang ~= "" then CONFIG.language = cfg_lang end
                         if act_lang ~= "" then CONFIG.active_lang = act_lang end
                         if avail_str ~= "" then avail_langs = parse_csv(avail_str) end
                         sync_lang_index()
@@ -893,9 +921,13 @@ if UI_KIT ~= nil then
     local function kit_lang_options(): { string }
         local out = {}
         for i, code in ipairs(avail_langs) do
-            out[i] = if code == "auto"
-                then "auto (" .. tostring(CONFIG.active_lang or "?") .. ")"
-                else code
+            if code == "auto" then
+                out[i] = "auto (" .. tostring(CONFIG.active_lang or "?") .. ")"
+            elseif code == CONFIG.language and language_is_fallback() then
+                out[i] = code .. " (fallback " .. tostring(CONFIG.active_lang) .. ")"
+            else
+                out[i] = code
+            end
         end
         return out
     end
@@ -1132,10 +1164,12 @@ if UI_KIT ~= nil then
     -- Not listed on the kit's Mods page (UI.register): that page opens with
     -- LB + RB, which the game uses to reach the items in the weapon wheel.
     UI_KIT.open_with(function()
-        if menu_shortcut or UI_KIT.is_open(KIT.page) then
-            UI_KIT.toggle_open(KIT.page)
-        end
-    end, { key = "INSERT", pad = { "LB", "DPAD_DOWN" } })
+        pcall(function()
+            if menu_shortcut or UI_KIT.is_open(KIT.page) then
+                UI_KIT.toggle_open(KIT.page)
+            end
+        end)
+    end, { key = "F7", pad = { "LB", "DPAD_DOWN" } })
     KIT.sync = kit_sync_rows
 
     kit_sync_rows()
@@ -1143,48 +1177,63 @@ if UI_KIT ~= nil then
     KIT.last_sig = table.concat(avail_langs, ",") .. "|" .. tostring(CONFIG.active_lang) .. "|" .. tostring(CONFIG.language)
 
     vise.on_tick(function(dt: number)
-        if KIT.page == nil then
+        local ok_tick = pcall(function()
+            if KIT.page == nil then
+                return
+            end
+            local sig = table.concat(avail_langs, ",") .. "|" .. tostring(CONFIG.active_lang) .. "|" .. tostring(CONFIG.language)
+            if sig ~= KIT.last_sig then
+                KIT.last_sig = sig
+                KIT.refresh_labels()
+                R.lang.options = kit_lang_options()
+                R.lang.index = kit_lang_index()
+                R.color.options = kit_color_options()
+                R.color.index = math.clamp(color_preset_idx, 1, #COLOR_LIST)
+            end
+            if KIT.page.is_open then
+                local tr = ui_t()
+                local status = if mailbox_seen then tr.online else tr.waiting
+                if language_is_fallback() then
+                    status ..= " | fallback " .. tostring(CONFIG.active_lang)
+                end
+                if storage_failed then
+                    status ..= " | INI kept"
+                end
+                R.status.text = status
+                if R.enable.value ~= enabled then
+                    R.enable.value = enabled
+                end
+            end
+            if KIT.page.is_open ~= KIT.was_open then
+                KIT.was_open = KIT.page.is_open
+                if KIT.page.is_open then
+                    KIT.refresh_labels()
+                    kit_sync_rows()
+                end
+            end
+            UI_KIT.tick(dt)
+        end)
+        if not ok_tick then
             return
         end
-        local sig = table.concat(avail_langs, ",") .. "|" .. tostring(CONFIG.active_lang) .. "|" .. tostring(CONFIG.language)
-        if sig ~= KIT.last_sig then
-            KIT.last_sig = sig
-            KIT.refresh_labels()
-            R.lang.options = kit_lang_options()
-            R.lang.index = kit_lang_index()
-            R.color.options = kit_color_options()
-            R.color.index = math.clamp(color_preset_idx, 1, #COLOR_LIST)
-        end
-        if KIT.page.is_open then
-            local tr = ui_t()
-            R.status.text = if mailbox_seen then tr.online else tr.waiting
-            if R.enable.value ~= enabled then
-                R.enable.value = enabled
-            end
-        end
-        if KIT.page.is_open ~= KIT.was_open then
-            KIT.was_open = KIT.page.is_open
-            if KIT.page.is_open then
-                KIT.refresh_labels()
-                kit_sync_rows()
-            end
-        end
-        UI_KIT.tick(dt)
     end)
 end
 
-if UI_KIT == nil then
-    -- Legacy pure keyboard-driven settings window inside INSERT overlay (zero
-    -- ImGui button/slider focus glitches), used only when the runner has no
-    -- ui_kit library in scripts/lib.
-    vise.ui.on_menu(function()
+local function draw_legacy_menu()
+    if UI_KIT ~= nil or not legacy_menu_open then
+        return
+    end
     last_menu_time = NOW
     local tr = ui_t()
     local cp = COLOR_LIST[color_preset_idx] or COLOR_LIST[1]
     local bg_str = if CONFIG.bg_opacity <= 0.01 then tr.off else string.format("%d%%", math.floor(CONFIG.bg_opacity * 100 + 0.5))
+    local lang_value = CONFIG.language .. " (" .. CONFIG.active_lang .. ")"
+    if language_is_fallback() then
+        lang_value ..= " fallback"
+    end
 
     local rows = {
-        { tr.lang_label, "< " .. CONFIG.language .. " (" .. CONFIG.active_lang .. ") >" },
+        { tr.lang_label, "< " .. lang_value .. " >" },
         { tr.pos_x, string.format("< %d%% >", math.floor(CONFIG.x_frac * 100 + 0.5)) },
         { tr.pos_y, string.format("< %d%% >", math.floor(CONFIG.y_frac * 100 + 0.5)) },
         { tr.font_sz, string.format("< %d px >", current_font_px()) },
@@ -1200,7 +1249,11 @@ if UI_KIT == nil then
     vise.ui.push_color("border", 0.35, 0.72, 1.00, 0.85)
 
     vise.ui.window(tr.title, function()
-        vise.ui.text(if mailbox_seen then tr.status_ok else tr.status_wait)
+        local status = if mailbox_seen then tr.status_ok else tr.status_wait
+        if storage_failed then
+            status ..= " | INI kept"
+        end
+        vise.ui.text(status)
         vise.ui.text(tr.hint)
         vise.ui.separator()
         for i, r in ipairs(rows) do
@@ -1216,7 +1269,6 @@ if UI_KIT == nil then
     })
 
     vise.ui.pop_color(2)
-end)
 end
 
 local function handle_kbd_menu()
@@ -1312,9 +1364,11 @@ local function entry_alpha(e: SubtitleEntry, is_older: boolean): number
 end
 
 vise.ui.on_hud(function()
+    pcall(draw_legacy_menu)
     if not enabled or #history == 0 then
         return
     end
+    local ok_hud = pcall(function()
     local active: { SubtitleEntry } = {}
     for _, e in ipairs(history) do
         if NOW < e.expires_at then
@@ -1399,6 +1453,10 @@ vise.ui.on_hud(function()
     if pushed then
         vise.ui.pop_font()
     end
+    end)
+    if not ok_hud then
+        return
+    end
 end)
 
 load_storage()
@@ -1469,7 +1527,7 @@ end
 
 -- Fonts load on the first line drawn: the overlay is not up yet, and the size
 -- depends on the picture height.
-vise.log("radio_subtitles " .. MOD_VERSION .. " ready (font=" .. CONFIG.font .. ", menu: Insert/" .. (if UI_KIT ~= nil then "ui_kit" else "imgui") .. ")")
+vise.log("radio_subtitles " .. MOD_VERSION .. " ready (font=" .. CONFIG.font .. ", menu: F7/" .. (if UI_KIT ~= nil then "ui_kit" else "imgui") .. ")")
 
 local audible_poll_t = 0.0
 vise.on_tick(function(dt)
@@ -1479,7 +1537,13 @@ vise.on_tick(function(dt)
     end
     flush_game_lines()
     if UI_KIT == nil then
-        handle_kbd_menu()
+        if menu_shortcut and key_just_pressed(VK_F7) then
+            legacy_menu_open = not legacy_menu_open
+        end
+        if legacy_menu_open then
+            last_menu_time = NOW
+            handle_kbd_menu()
+        end
     end
     audible_poll_t -= dt
     if audible_poll_t <= 0 then

@@ -4,9 +4,10 @@
 # default path) and cleanly installs or uninstalls the mod:
 #   - plugins\radio_subtitles.asi
 #   - plugins\radio_subtitles.ini  (preserved if already customized)
-#   - plugins\lang\*.tsv           (all translated language packs)
+#   - plugins\radio_subtitles\lang\*.tsv  (all translated language packs)
 #   - scripts\radio_subtitles.luau
 #   - scripts\fonts\subtitle_bold.ttf
+#   - scripts\fonts\radio_ru.ttf
 #
 # Usage:
 #   .\scripts\install_vise_mod.ps1
@@ -44,6 +45,12 @@ function Select-RunnerFolder([string]$ActionLabel) {
     }
 }
 
+function Get-PackSourceDir([string]$Root) {
+    $modern = Join-Path $Root "plugins\radio_subtitles\lang"
+    if (Test-Path -LiteralPath $modern) { return $modern }
+    return (Join-Path $Root "plugins\lang")
+}
+
 if ([string]::IsNullOrWhiteSpace($RunnerDir)) {
     $label = if ($Uninstall) { "uninstall the mod" } else { "install the mod" }
     Write-Host "[RadioSubtitulos] Please select your VISE runner/launcher folder (where vise.ini / plugins / scripts live)..." -ForegroundColor Cyan
@@ -73,15 +80,18 @@ if (-not $looksLikeVise) {
 }
 
 $pluginsDir = Join-Path $RunnerDir "plugins"
-$langDir    = Join-Path $pluginsDir "lang"
+$langDir    = Join-Path $pluginsDir "radio_subtitles\lang"
+$legacyLangDir = Join-Path $pluginsDir "lang"
 $scriptsDir = Join-Path $RunnerDir "scripts"
 $fontsDir   = Join-Path $scriptsDir "fonts"
+$packSource = Get-PackSourceDir $ModRoot
 
 if ($Uninstall) {
     foreach ($p in @(
         (Join-Path $pluginsDir "radio_subtitles.asi"),
         (Join-Path $pluginsDir "radio_subtitles.ini"),
         (Join-Path $pluginsDir "radio_subtitles_asi.log"),
+        (Join-Path $pluginsDir "radio_subtitles_asi.log.1"),
         (Join-Path $pluginsDir "radio_subtitles_es.tsv"),
         (Join-Path $scriptsDir "radio_subtitles.luau"),
         (Join-Path $scriptsDir ".data\radio_subtitles.json")
@@ -89,13 +99,43 @@ if ($Uninstall) {
         if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force }
     }
     # Only remove unmodified resources shipped with this copy.
-    foreach ($rel in @("scripts\fonts\subtitle_bold.ttf","plugins\lang\de-DE.tsv","plugins\lang\es-ES.tsv","plugins\lang\fr-FR.tsv","plugins\lang\hi-IN.tsv","plugins\lang\it-IT.tsv","plugins\lang\pt-BR.tsv","plugins\lang\ru-RU.tsv")) {
+    $shipped = @(
+        "scripts\fonts\subtitle_bold.ttf",
+        "scripts\fonts\radio_ru.ttf",
+        "plugins\radio_subtitles\lang\de-DE.tsv",
+        "plugins\radio_subtitles\lang\es-ES.tsv",
+        "plugins\radio_subtitles\lang\fr-FR.tsv",
+        "plugins\radio_subtitles\lang\hi-IN.tsv",
+        "plugins\radio_subtitles\lang\it-IT.tsv",
+        "plugins\radio_subtitles\lang\pt-BR.tsv",
+        "plugins\radio_subtitles\lang\ru-RU.tsv",
+        "plugins\lang\de-DE.tsv",
+        "plugins\lang\es-ES.tsv",
+        "plugins\lang\fr-FR.tsv",
+        "plugins\lang\hi-IN.tsv",
+        "plugins\lang\it-IT.tsv",
+        "plugins\lang\pt-BR.tsv",
+        "plugins\lang\ru-RU.tsv"
+    )
+    foreach ($rel in $shipped) {
         $dst = Join-Path $RunnerDir $rel
-        $src = Join-Path $ModRoot ($rel -replace '^scripts\\','')
+        $srcName = Split-Path $rel -Leaf
+        $src = if ($rel -like "scripts\fonts\*") {
+            Join-Path $ModRoot ("fonts\" + $srcName)
+        } else {
+            Join-Path $packSource $srcName
+        }
         if ((Test-Path -LiteralPath $dst -PathType Leaf) -and (Test-Path -LiteralPath $src -PathType Leaf)) {
             if ((Get-FileHash -LiteralPath $dst).Hash -eq (Get-FileHash -LiteralPath $src).Hash) {
                 Remove-Item -LiteralPath $dst -Force
             }
+        }
+    }
+    if ((Test-Path -LiteralPath $langDir) -and -not (Get-ChildItem -LiteralPath $langDir -Force -ErrorAction SilentlyContinue)) {
+        Remove-Item -LiteralPath $langDir -Force
+        $modLangParent = Split-Path $langDir -Parent
+        if ((Test-Path -LiteralPath $modLangParent) -and -not (Get-ChildItem -LiteralPath $modLangParent -Force -ErrorAction SilentlyContinue)) {
+            Remove-Item -LiteralPath $modLangParent -Force
         }
     }
     Write-Host "[RadioSubtitulos] Mod successfully uninstalled from: $RunnerDir" -ForegroundColor Green
@@ -119,17 +159,24 @@ if (-not (Test-Path $dstIni)) {
     Copy-Item (Join-Path $ModRoot "plugins\radio_subtitles.ini") $dstIni -Force
 }
 
-# 3. All translated language packs (skip TEMPLATE_EN.tsv if present)
-$langFiles = Get-ChildItem (Join-Path $ModRoot "plugins\lang") -Filter "*.tsv" | Where-Object { $_.Name -ne "TEMPLATE_EN.tsv" }
+# 3. Language packs into the mod-specific folder. Existing plugins\lang packs
+# stay in place so this release can still read them.
+$langFiles = Get-ChildItem $packSource -Filter "*.tsv" | Where-Object { $_.Name -ne "TEMPLATE_EN.tsv" }
 foreach ($lf in $langFiles) {
     Copy-Item $lf.FullName (Join-Path $langDir $lf.Name) -Force
 }
 
-# 4. Luau overlay + crisp bold font (loaded relative to scripts\fonts\)
+# 4. Luau overlay + fonts (loaded relative to scripts\fonts\)
 Copy-Item (Join-Path $ModRoot "radio_subtitles.luau") (Join-Path $scriptsDir "radio_subtitles.luau") -Force
 if (Test-Path (Join-Path $ModRoot "fonts\subtitle_bold.ttf")) {
     Copy-Item (Join-Path $ModRoot "fonts\subtitle_bold.ttf") (Join-Path $fontsDir "subtitle_bold.ttf") -Force
 }
+$ruFont = Join-Path $ModRoot "fonts\radio_ru.ttf"
+if (-not (Test-Path -LiteralPath $ruFont)) {
+    Write-Host "[RadioSubtitulos] Missing mod file: $ruFont. Russian subtitles need this font." -ForegroundColor Red
+    exit 2
+}
+Copy-Item $ruFont (Join-Path $fontsDir "radio_ru.ttf") -Force
 
 $legacyTsv = Join-Path $pluginsDir "radio_subtitles_es.tsv"
 if (Test-Path $legacyTsv) { Remove-Item $legacyTsv -Force }
@@ -139,8 +186,8 @@ Write-Host ""
 Write-Host "[RadioSubtitulos] Installation complete in: $RunnerDir" -ForegroundColor Green
 Write-Host "  - Native plugin : plugins\radio_subtitles.asi"
 Write-Host "  - Configuration : plugins\radio_subtitles.ini"
-Write-Host "  - Languages     : $langs"
+Write-Host "  - Languages     : plugins\radio_subtitles\lang ($langs)"
 Write-Host "  - HUD overlay   : scripts\radio_subtitles.luau"
-Write-Host "  - Font          : scripts\fonts\subtitle_bold.ttf"
+Write-Host "  - Fonts         : scripts\fonts\subtitle_bold.ttf, scripts\fonts\radio_ru.ttf"
 Write-Host ""
-Write-Host "Launch GTA VI normally and press INSERT in-game to customize language, position, color, and size." -ForegroundColor Cyan
+Write-Host "Launch GTA VI normally and press F7 in-game to customize language, position, color, and size." -ForegroundColor Cyan
