@@ -372,6 +372,51 @@ local UI_STRINGS: { [string]: { [string]: string } } = {
         desc_reset = "Ripristina tutte le impostazioni predefinite.",
         prefix_txt = "[RADIO] ",
     },
+    vi = {
+        game_style = "Kieu phu de cua game",
+        desc_game_style = "Dung phu de cua chinh game: co chu va nen theo cai dat cua game.",
+        all_radio = "Hien ca khi khong bi truy na",
+        desc_all_radio = "Hien ca radio canh sat nghe duoc khi ban khong bi truy na.",
+        title = "Radio Subtitles " .. MOD_VERSION .. " - Cai dat",
+        hint = "Len/Xuong: chon  |  Trai/Phai: doi  |  Insert: dong",
+        status_ok = "Trang thai: Da ket noi",
+        status_wait = "Trang thai: Dang cho radio_subtitles.asi...",
+        enable = "Bat phu de",
+        two_lines = "Hien 2 dong",
+        prefix = "Tien to [RADIO]",
+        lang_label = "Ngon ngu",
+        pos_x = "Vi tri ngang",
+        pos_y = "Vi tri doc",
+        font_sz = "Co chu",
+        bg_op = "Nen toi",
+        off = "Tat",
+        color = "Mau",
+        c_blue = "Xanh canh sat",
+        c_white = "Trang",
+        c_yellow = "Vang",
+        c_cyan = "Xanh lo",
+        c_green = "Xanh la",
+        c_orange = "Cam",
+        reset = "Khoi phuc mac dinh",
+        sample = "Tất cả đơn vị, phát hiện nghi phạm trong khu vực.",
+        tab_general = "Chung",
+        tab_look = "Giao dien",
+        status_label = "Trang thai",
+        online = "Da ket noi",
+        waiting = "Dang cho radio_subtitles.asi...",
+        test = "Xem thu phu de",
+        desc_lang = "Auto theo ngon ngu cua game, hoac chon mot ngon ngu cu the.",
+        desc_enable = "Bat hoac tat toan bo phu de radio canh sat.",
+        desc_two_lines = "Hien toi da 2 dong; dong cu hon se mo di.",
+        desc_prefix = "Them tien to [RADIO] truoc moi dong.",
+        desc_pos = "Vi tri ngang va doc cua phu de tren man hinh.",
+        desc_font = "Kich thuoc chu phu de.",
+        desc_bg = "Hop nen toi phia sau chu (0% = khong nen).",
+        desc_color = "Mau chu phu de.",
+        desc_test = "Hien mot dong mau voi cai dat hien tai.",
+        desc_reset = "Dua moi cai dat ve mac dinh.",
+        prefix_txt = "[RADIO] ",
+    },
 }
 
 local function ui_t(): { [string]: string }
@@ -602,6 +647,35 @@ local function ru_display(text: string): string
     return result
 end
 
+-- VISE only rasterises U+0020..U+00FF of a script's font. fonts/radio_vi.ttf holds the
+-- Vietnamese letters in slots of that range; both sides must keep the same table.
+local VI_GLYPHS: { [string]: string } = {
+    ["đ"]="\u{A1}", ["ư"]="\u{A2}", ["ạ"]="\u{A3}", ["ế"]="\u{A4}", ["ộ"]="\u{A5}", ["ố"]="\u{A6}",
+    ["ấ"]="\u{A7}", ["ờ"]="\u{A8}", ["ả"]="\u{A9}", ["ợ"]="\u{AA}", ["ệ"]="\u{AB}", ["ị"]="\u{AC}",
+    ["ơ"]="\u{AE}", ["ậ"]="\u{AF}", ["ắ"]="\u{B0}", ["Đ"]="\u{B1}", ["ầ"]="\u{B2}", ["ồ"]="\u{B3}",
+    ["ớ"]="\u{B4}", ["ể"]="\u{B5}", ["ứ"]="\u{B6}", ["ề"]="\u{B7}", ["ổ"]="\u{B8}", ["ở"]="\u{B9}",
+    ["ừ"]="\u{BA}", ["ỏ"]="\u{BB}", ["ọ"]="\u{BC}", ["ữ"]="\u{BD}", ["ủ"]="\u{BE}", ["ụ"]="\u{BF}",
+    ["ự"]="\u{C4}", ["ặ"]="\u{C5}", ["ă"]="\u{C6}", ["ằ"]="\u{C7}", ["ũ"]="\u{CB}", ["ẽ"]="\u{CE}",
+    ["ử"]="\u{CF}", ["ỗ"]="\u{D0}", ["ỉ"]="\u{D1}", ["ẩ"]="\u{D6}", ["ẻ"]="\u{D7}", ["ẹ"]="\u{D8}",
+    ["ẫ"]="\u{DB}", ["ĩ"]="\u{DC}", ["ẳ"]="\u{DE}", ["ễ"]="\u{DF}", ["ỡ"]="\u{E4}", ["Ừ"]="\u{E5}",
+    ["ẵ"]="\u{E6}", ["Ở"]="\u{E7}", ["ỹ"]="\u{EB}", ["ỳ"]="\u{EE}", ["Ờ"]="\u{EF}", ["Ố"]="\u{F0}",
+    ["Ồ"]="\u{F6}", ["ỷ"]="\u{F7}", ["Ả"]="\u{F8}", ["Ư"]="\u{FB}", ["Ấ"]="\u{FC}", ["Ổ"]="\u{FE}",
+    ["Ă"]="\u{FF}", ["Ơ"]="\u{80}", ["Ợ"]="\u{81}", ["Ẩ"]="\u{82}", ["Ắ"]="\u{83}", ["ỵ"]="\u{84}",
+    ["Ạ"]="\u{86}", ["Ế"]="\u{87}", ["Ệ"]="\u{88}", ["Ớ"]="\u{89}", ["Ầ"]="\u{8A}", ["Ẹ"]="\u{8B}",
+    ["Ể"]="\u{8C}", ["Ộ"]="\u{8D}", ["Ử"]="\u{8E}", ["Ỹ"]="\u{8F}", ["Ĩ"]="\u{90}", ["Ũ"]="\u{91}",
+    ["Ẫ"]="\u{92}", ["Ậ"]="\u{93}", ["Ằ"]="\u{94}", ["Ẳ"]="\u{95}", ["Ẵ"]="\u{96}", ["Ặ"]="\u{97}",
+    ["Ẻ"]="\u{98}", ["Ẽ"]="\u{99}", ["Ề"]="\u{9A}", ["Ễ"]="\u{9B}", ["Ỉ"]="\u{9C}", ["Ị"]="\u{9D}",
+    ["Ọ"]="\u{9E}", ["Ỏ"]="\u{9F}", ["Ỗ"]="\u{60}", ["Ỡ"]="\u{5E}", ["Ụ"]="\u{7B}", ["Ủ"]="\u{7D}",
+    ["Ứ"]="\u{7C}", ["Ữ"]="\u{5C}", ["Ự"]="\u{7E}", ["Ỳ"]="\u{3C}", ["Ỵ"]="\u{3E}", ["Ỷ"]="\u{5F}",
+    ["“"]="\"", ["”"]="\"", ["‘"]="'", ["’"]="'", ["–"]="-", ["—"]="-",
+    ["…"]="...", [" "]=" ", ["`"]="'", ["^"]="-", ["{"]="(", ["}"]=")",
+    ["|"]="/", ["\\"]="/", ["~"]="-", ["<"]="(", [">"]=")", ["_"]="-",
+}
+local function vi_display(text: string): string
+    local result = string.gsub(text, "[\1-\127\194-\244][\128-\191]*", VI_GLYPHS)
+    return result
+end
+
 local function get_font(px: number, ru: boolean?): number?
     local key = if ru then -px else px
     local cached = font_cache[key]
@@ -617,6 +691,18 @@ local function get_font(px: number, ru: boolean?): number?
         font_cache[key] = false -- optional file: do not look for it every frame
     end
     return nil
+end
+
+local vi_font_cache: { [number]: number } = {}
+-- Not cached on failure: the overlay starts a few seconds after this script.
+local function get_vi_font(px: number): number?
+    if not vi_font_cache[px] then
+        local ok, loaded = pcall(vise.ui.load_font, "fonts/radio_vi.ttf", px)
+        if ok and loaded then
+            vi_font_cache[px] = loaded
+        end
+    end
+    return vi_font_cache[px]
 end
 
 -- Relevance filter mapped to the GTA 6 star system (investigated 19/12,
@@ -1333,7 +1419,8 @@ vise.ui.on_hud(function()
     -- Sizes are for a 1080-line picture, so the text keeps its share of the screen.
     local px = math.clamp(math.floor(current_font_px() * vh / 1080 + 0.5), 12, 128)
     local ru_font = if CONFIG.active_lang == "ru-RU" then get_font(px, true) else nil
-    local fid = ru_font or get_font(px)
+    local vi_font = if CONFIG.active_lang == "vi-VN" then get_vi_font(px) else nil
+    local fid = ru_font or vi_font or get_font(px)
     local pushed = false
     if fid and vise.ui.push_font(fid) then
         pushed = true
@@ -1357,7 +1444,7 @@ vise.ui.on_hud(function()
         if a > 0.01 then
             if a > max_alpha then max_alpha = a end
             local label = prefix .. e.text
-            local wrapped = wrap(if ru_font then ru_display(label) else label, max_w, fid)
+            local wrapped = wrap(if ru_font then ru_display(label) elseif vi_font then vi_display(label) else label, max_w, fid)
             for _, ln in ipairs(wrapped) do
                 local w = vise.ui.measure_text(ln, fid)
                 if w > max_line_w then max_line_w = w end

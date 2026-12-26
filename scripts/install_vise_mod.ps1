@@ -6,7 +6,7 @@
 #   - plugins\radio_subtitles.ini  (preserved if already customized)
 #   - plugins\lang\*.tsv           (all translated language packs)
 #   - scripts\radio_subtitles.luau
-#   - scripts\fonts\subtitle_bold.ttf
+#   - scripts\fonts\*.ttf
 #
 # Usage:
 #   .\scripts\install_vise_mod.ps1
@@ -89,7 +89,7 @@ if ($Uninstall) {
         if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force }
     }
     # Only remove unmodified resources shipped with this copy.
-    foreach ($rel in @("scripts\fonts\subtitle_bold.ttf","plugins\lang\de-DE.tsv","plugins\lang\es-ES.tsv","plugins\lang\fr-FR.tsv","plugins\lang\hi-IN.tsv","plugins\lang\it-IT.tsv","plugins\lang\pt-BR.tsv","plugins\lang\ru-RU.tsv")) {
+    foreach ($rel in @("scripts\fonts\subtitle_bold.ttf","scripts\fonts\radio_vi.ttf","plugins\lang\de-DE.tsv","plugins\lang\es-ES.tsv","plugins\lang\fr-FR.tsv","plugins\lang\hi-IN.tsv","plugins\lang\it-IT.tsv","plugins\lang\pt-BR.tsv","plugins\lang\ru-RU.tsv","plugins\lang\vi-VN.tsv")) {
         $dst = Join-Path $RunnerDir $rel
         $src = Join-Path $ModRoot ($rel -replace '^scripts\\','')
         if ((Test-Path -LiteralPath $dst -PathType Leaf) -and (Test-Path -LiteralPath $src -PathType Leaf)) {
@@ -125,10 +125,10 @@ foreach ($lf in $langFiles) {
     Copy-Item $lf.FullName (Join-Path $langDir $lf.Name) -Force
 }
 
-# 4. Luau overlay + crisp bold font (loaded relative to scripts\fonts\)
+# 4. Luau overlay + fonts (loaded relative to scripts\fonts\)
 Copy-Item (Join-Path $ModRoot "radio_subtitles.luau") (Join-Path $scriptsDir "radio_subtitles.luau") -Force
-if (Test-Path (Join-Path $ModRoot "fonts\subtitle_bold.ttf")) {
-    Copy-Item (Join-Path $ModRoot "fonts\subtitle_bold.ttf") (Join-Path $fontsDir "subtitle_bold.ttf") -Force
+foreach ($font in Get-ChildItem (Join-Path $ModRoot "fonts") -Filter "*.ttf" -ErrorAction SilentlyContinue) {
+    Copy-Item $font.FullName (Join-Path $fontsDir $font.Name) -Force
 }
 
 $legacyTsv = Join-Path $pluginsDir "radio_subtitles_es.tsv"
@@ -141,6 +141,6 @@ Write-Host "  - Native plugin : plugins\radio_subtitles.asi"
 Write-Host "  - Configuration : plugins\radio_subtitles.ini"
 Write-Host "  - Languages     : $langs"
 Write-Host "  - HUD overlay   : scripts\radio_subtitles.luau"
-Write-Host "  - Font          : scripts\fonts\subtitle_bold.ttf"
+Write-Host "  - Fonts         : scripts\fonts\*.ttf"
 Write-Host ""
 Write-Host "Launch GTA VI normally and press INSERT in-game to customize language, position, color, and size." -ForegroundColor Cyan
