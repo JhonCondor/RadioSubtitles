@@ -722,7 +722,9 @@ end
 -- voices, not through the dispatch messages that radio_subtitles.asi reads, and
 -- the game has a text for many of these lines in every language it ships. This
 -- finds the ones being played over the radio, has the game load the texts of
--- that voice (it does not do so by itself) and asks VISE for the line.
+-- that voice (it does not do so by itself) and reads the line there. VISE cannot
+-- give it: it looks only in the texts the game always keeps at hand, and the game
+-- does not add those of a voice to them.
 -- Offsets of game build 1.0.2.1, only read; off on any other build.
 local OFFICERS = {
     BUILD = 0x6AF783D4, -- link time of the game's executable
@@ -732,6 +734,9 @@ local OFFICERS = {
     LABEL = 0xDC, -- text label of the line, 0 when the game has none
     VOICE = 0x1A8, -- its voice, with the speaker at +0x40
     STATE = 0x214, -- 2 to 4 before it plays, 5 while it plays
+    TEXTS = 0x0AB44380, -- the loaded text tables
+    BLOCKS = 0x0AB44480, -- the text blocks, then at +8 the map from hash to block
+    WORDS = 0x03756770, -- what a plain text has as its second function
     LATE_S = 1.5, -- a text may still come this long after a short line
     BEGAN = 0x248, -- start time, tells two uses of the same place apart
     TAGS = 0x288, -- up to four, and at +0x10 how many
@@ -772,18 +777,86 @@ function OFFICERS.ready(): boolean
     return true
 end
 
--- The game's own text for a label, without its tags for color, timing and icons.
-function OFFICERS.text(label: number): string
-    local out = buffer.create(512)
-    local ok, n = pcall(vise.native.call, "VISE::_GET_TEXT_LABEL" :: any, "u32,buf,i32->i32", label, out, 512)
-    if not ok or type(n) ~= "number" or n <= 0 or n > 512 then
-        return ""
+function OFFICERS.read(at: number, size: number): buffer
+    local got = if at > 0xFFFF then vise.memory.read(at, size) else nil
+    return got or error("unreadable", 0)
+end
+
+-- The place of `key` in one of the game's hash maps: groups of 16 marks, then 16
+-- entries of `size` bytes that start with their key. nil when it is not there.
+function OFFICERS.find(groups: number, count: number, size: number, key: number): number?
+    local mark, group = bit32.band(key, 0x7F), bit32.rshift(key, 7)
+    for _ = 1, math.min(count, 64) do
+        group = bit32.band(group, count - 1)
+        local at = groups + group * (16 + 16 * size)
+        local all, free = OFFICERS.read(at, 16 + 16 * size), false
+        for i = 0, 15 do
+            local is = buffer.readu8(all, i)
+            if is == mark and buffer.readu32(all, 16 + i * size) == key then
+                return at + 16 + i * size
+            end
+            free = free or is == 0x80
+        end
+        if free then
+            return nil
+        end
+        group += 1
     end
-    local text = buffer.readstring(out, 0, n)
+    return nil
+end
+
+-- The game's own text for a label of a block, as the game itself looks it up.
+-- "" and the reason when there is none (yet).
+function OFFICERS.words(block: number, label: number): (string, string)
+    local base = OFFICERS.base :: number
+    local blocks, texts = OFFICERS.read(base + OFFICERS.BLOCKS, 0x18), OFFICERS.read(base + OFFICERS.TEXTS, 0x68)
+    local known = OFFICERS.find(OFFICERS.u64(blocks, 0x10), buffer.readu32(blocks, 0x08), 12, block)
+    if known == nil then
+        return "", "unknown block"
+    end
+    local index = buffer.readu32(OFFICERS.read(known + 8, 4), 0)
+    local held = OFFICERS.u64(OFFICERS.read(OFFICERS.u64(blocks, 0) + index * 8, 8), 0)
+    if held == 0 then
+        return "", "block not asked for"
+    end
+    local parts, why = OFFICERS.read(held, 0x10), "block not loaded"
+    for i = math.min(buffer.readu32(parts, 4), 16) - 1, 0, -1 do
+        local id = bit32.band(buffer.readu32(OFFICERS.read(OFFICERS.u64(parts, 8) + i * 8 + 4, 4), 0), 0xFFFFFFF)
+        local place = bit32.band(id - buffer.readu32(texts, 0x08), 0x3FFFFF)
+        if id ~= 0xFFFFFFF and place < buffer.readu32(texts, 0x44) then
+            local used = buffer.readu8(OFFICERS.read(OFFICERS.u64(texts, 0x60) + bit32.rshift(place, 3), 1), 0)
+            local item = if bit32.btest(used, bit32.lshift(1, bit32.band(place, 7)))
+                then OFFICERS.u64(OFFICERS.read(OFFICERS.u64(texts, 0x38) + place * buffer.readu32(texts, 0x40), 8), 0)
+                else 0
+            local at = if item ~= 0 then OFFICERS.u64(OFFICERS.read(item, 8), 0) else 0
+            if at ~= 0 then
+                local lines = OFFICERS.read(at, 0x10)
+                local found = OFFICERS.find(OFFICERS.u64(lines, 8), buffer.readu32(lines, 0), 16, label)
+                if found ~= nil then
+                    local entry = OFFICERS.read(OFFICERS.u64(OFFICERS.read(found + 8, 8), 0), 0x10)
+                    local kind = OFFICERS.u64(OFFICERS.read(OFFICERS.u64(entry, 0) + 8, 8), 0)
+                    if kind ~= base + OFFICERS.WORDS then
+                        return "", "not a plain text"
+                    end
+                    return vise.memory.read_string(OFFICERS.u64(entry, 8)) or "", "unreadable text"
+                end
+                why = "not in its block"
+            end
+        end
+    end
+    return "", why
+end
+
+-- The same without its tags for color, timing and icons.
+function OFFICERS.text(block: number, label: number): (string, string)
+    local ok, text, why = pcall(OFFICERS.words, block, label)
+    if not ok then
+        return "", tostring(text)
+    end
     text = string.gsub(text, "~n~", " ")
     text = string.gsub(text, "~[^~]*~", "")
     text = string.gsub(text, "%s+", " ")
-    return (string.gsub(text, "^%s*(.-)%s*$", "%1"))
+    return string.match(text, "^%s*(.-)%s*$") or "", why
 end
 
 -- "ears", "around", or nil when it is not on the police radio.
@@ -810,7 +883,7 @@ end
 function OFFICERS.close(at: number, line: any)
     OFFICERS.seen[at] = nil
     if not line.done and line.began ~= nil then
-        vise.log("radio_subtitles officer " .. line.name .. " no text")
+        vise.log("radio_subtitles officer " .. line.name .. " no text (" .. tostring(line.why) .. ")")
     end
     for _, other in pairs(OFFICERS.seen) do
         if other.block == line.block then
@@ -857,8 +930,9 @@ function OFFICERS.show(line: any)
     if line.done or line.began == nil then
         return
     end
-    local text = OFFICERS.text(line.label)
+    local text, why = OFFICERS.text(line.block, line.label)
     if text == "" then
+        line.why = why
         return -- still loading: try again on the next poll
     end
     line.done = true
