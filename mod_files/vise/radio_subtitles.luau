@@ -559,9 +559,10 @@ end
 -- wanted while changing the settings.
 local PREVIEW_S = 8.0
 local preview_until = 0
+local keep_until = 0 -- an officer's line on screen: see OFFICERS
 
 local function clear_history()
-    if NOW >= preview_until then
+    if NOW >= preview_until and NOW >= keep_until then
         history = {}
         clear_game_line()
     end
@@ -715,6 +716,164 @@ end
 local function is_radio_audible(): boolean
     local audible = radio_relevance()
     return audible
+end
+
+-- Officers who call in on the police radio. They speak with their own recorded
+-- voices, not through the dispatch messages that radio_subtitles.asi reads, and
+-- the game has a text for many of these lines in every language it ships. This
+-- finds the ones being played over the radio and asks VISE for that text.
+-- Read-only: offsets of game build 1.0.2.1, off on any other build.
+local OFFICERS = {
+    BUILD = 0x6AF783D4, -- link time of the game's executable
+    SOUNDS = 0x07BC85C8, -- the pool with every sound of a voice
+    SOUND_SIZE = 0x29C,
+    LABEL = 0xDC, -- text label of the line, 0 when the game has none
+    VOICE = 0x1A8, -- its voice, with the speaker at +0x40
+    STATE = 0x214, -- 5 while it plays
+    BEGAN = 0x248, -- start time, tells two uses of the same place apart
+    TAGS = 0x288, -- up to four, and at +0x10 how many
+    TAG_EARS = 0xB6435A42, -- police radio, in the player's ears: about the player
+    TAG_AROUND = 0xEE81A1A1, -- police radio, only from the radios of officers nearby
+    base = nil :: number?,
+    off = false,
+    tries = 0,
+    seen = {} :: { [number]: { began: number, done: boolean, line: string } },
+}
+
+function OFFICERS.u64(buf: buffer, at: number): number
+    return buffer.readu32(buf, at) + buffer.readu32(buf, at + 4) * 4294967296
+end
+
+function OFFICERS.ready(): boolean
+    if OFFICERS.off then
+        return false
+    end
+    if OFFICERS.base ~= nil then
+        return true
+    end
+    local ok, at = pcall(vise.native.call, "VISE::_GAME_IMAGE_BASE" :: any, "->u64")
+    local base = if ok then tonumber(at) else nil
+    local dos = if base ~= nil and base > 0 then vise.memory.read(base, 0x40) else nil
+    local pe = if base ~= nil and dos ~= nil then vise.memory.read(base + buffer.readu32(dos, 0x3C), 0x10) else nil
+    OFFICERS.tries += 1
+    if pe == nil and OFFICERS.tries < 100 then
+        return false -- the game may still be starting
+    end
+    if pe == nil or buffer.readu32(pe, 0x08) ~= OFFICERS.BUILD then
+        OFFICERS.off = true
+        vise.log("radio_subtitles: officer lines are off (unknown game build, or VISE is too old)")
+        return false
+    end
+    OFFICERS.base = base
+    vise.log("radio_subtitles: officer lines are on")
+    return true
+end
+
+-- The game's own text for a label, without its tags for color, timing and icons.
+function OFFICERS.text(label: number): string
+    local out = buffer.create(512)
+    local ok, n = pcall(vise.native.call, "VISE::_GET_TEXT_LABEL" :: any, "u32,buf,i32->i32", label, out, 512)
+    if not ok or type(n) ~= "number" or n <= 0 or n > 512 then
+        return ""
+    end
+    local text = buffer.readstring(out, 0, n)
+    text = string.gsub(text, "~n~", " ")
+    text = string.gsub(text, "~[^~]*~", "")
+    text = string.gsub(text, "%s+", " ")
+    return (string.gsub(text, "^%s*(.-)%s*$", "%1"))
+end
+
+-- "ears", "around", or nil when it is not on the police radio.
+function OFFICERS.air(sound: buffer): string?
+    for i = 0, math.min(buffer.readu32(sound, OFFICERS.TAGS + 0x10), 4) - 1 do
+        local tag = buffer.readu32(sound, OFFICERS.TAGS + i * 4)
+        if tag == OFFICERS.TAG_EARS then
+            return "ears"
+        elseif tag == OFFICERS.TAG_AROUND then
+            return "around"
+        end
+    end
+    return nil
+end
+
+function OFFICERS.visit(at: number, sound: buffer, air: string)
+    local label, began = buffer.readu32(sound, OFFICERS.LABEL), buffer.readu32(sound, OFFICERS.BEGAN)
+    local line = OFFICERS.seen[at]
+    if line == nil or line.began ~= began then
+        -- Nobody in the world says the dispatch messages: they have no speaker.
+        local voice = vise.memory.read(OFFICERS.u64(sound, OFFICERS.VOICE) + 0x40, 8)
+        local speaker = voice ~= nil and OFFICERS.u64(voice, 0) ~= 0
+        line = { began = began, done = label == 0, line = string.format("label=%08x air=%s speaker=%s", label, air, tostring(speaker)) }
+        OFFICERS.seen[at] = line
+        if label == 0 then
+            vise.log("radio_subtitles officer " .. line.line .. " no label")
+        end
+    end
+    if line.done then
+        return
+    end
+    -- Its text can load a little after the voice: try again while it plays.
+    local text = OFFICERS.text(label)
+    if text == "" then
+        return
+    end
+    line.done = true
+    local show = air == "ears" or CONFIG.all_radio
+    vise.log(string.format("radio_subtitles officer %s shown=%s", line.line, tostring(show)))
+    if show then
+        push_line(text, true)
+        keep_until = NOW + CONFIG.hold_max_s
+    end
+end
+
+function OFFICERS.poll()
+    if not OFFICERS.ready() then
+        return
+    end
+    local slot = vise.memory.read((OFFICERS.base :: number) + OFFICERS.SOUNDS, 8)
+    local pool = if slot ~= nil then vise.memory.read(OFFICERS.u64(slot, 0), 0x38) else nil
+    if pool == nil then
+        return
+    end
+    local first, stride = OFFICERS.u64(pool, 0x00), buffer.readu32(pool, 0x08)
+    local count, taken = math.min(buffer.readu32(pool, 0x0C), 4096), buffer.readu32(pool, 0x30)
+    local states = OFFICERS.u64(pool, 0x28)
+    local live: { [number]: boolean } = {}
+    for from = 0, count - 1, 1024 do
+        local n = math.min(count - from, 1024)
+        local marks_buf = vise.memory.read(states + from * 4, n * 4)
+        for i = 0, if marks_buf ~= nil then n - 1 else -1 do
+            if bit32.band(buffer.readu32(marks_buf :: buffer, i * 4), taken) == taken then
+                local at = first + (from + i) * stride
+                local sound = vise.memory.read(at, OFFICERS.SOUND_SIZE)
+                local air = if sound ~= nil and buffer.readu32(sound, OFFICERS.STATE) == 5 then OFFICERS.air(sound) else nil
+                if sound ~= nil and air ~= nil then
+                    live[at] = true
+                    OFFICERS.visit(at, sound, air)
+                end
+            end
+        end
+    end
+    for at, line in pairs(OFFICERS.seen) do
+        if not live[at] then
+            if not line.done then
+                vise.log("radio_subtitles officer " .. line.line .. " no text")
+            end
+            OFFICERS.seen[at] = nil
+        end
+    end
+end
+
+-- A mistake here must not stop the dispatch lines.
+function OFFICERS.step()
+    if OFFICERS.off or not enabled then
+        return
+    end
+    local ok, why = pcall(OFFICERS.poll)
+    if not ok then
+        OFFICERS.off = true
+        vise.log("radio_subtitles: officer lines are off (" .. tostring(why) .. ")")
+    end
 end
 
 local function read_mailbox(): (number?, string?, number?, number?, number?, boolean?)
@@ -1526,6 +1685,7 @@ vise.on_tick(function()
                 end
             end
         end
+        OFFICERS.step()
         vise.wait(CONFIG.poll_ms)
     end
 end)

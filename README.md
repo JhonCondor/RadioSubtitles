@@ -42,7 +42,7 @@ Subtítulos en tiempo real para la radio policial de GTA VI. El mod escucha los 
 - Otros mods (por ejemplo, un menú de ajustes nativo) pueden cambiar estos ajustes con el evento VISE `radio_subtitles.set`, y desactivar el atajo `Insert` con `menu_shortcut = false`. Las claves aceptadas están en `radio_subtitles.luau`, encima de `apply_external`.
 - Idiomas incluidos: inglés original, español de España, francés, alemán, italiano, portugués de Brasil, ruso e hindi. `Auto` intenta detectar el idioma del juego y puede recurrir al español.
 - El menú está en español, inglés, francés, portugués, alemán e italiano; con el juego en ruso o hindi el menú usa inglés como respaldo.
-- Los subtítulos se muestran cuando el juego reproduce avisos de la central y respuestas de unidades. Algunas respuestas pregrabadas de agentes pueden no aparecer; las frases compuestas pueden contener errores o conservar palabras en inglés. La duración en pantalla se estima según el texto.
+- Los subtítulos se muestran cuando el juego reproduce avisos de la central y respuestas de unidades. Los agentes que hablan por la radio de policía usan el texto del propio juego, en el idioma del juego; las frases para las que el juego no tiene texto no aparecen. En los avisos de la central, las frases compuestas pueden contener errores o conservar palabras en inglés. La duración en pantalla se estima según el texto.
 
 **Desinstalación**
 1. Cierra el juego y el launcher.
@@ -73,7 +73,7 @@ Real-time police radio subtitles for GTA VI. The mod listens to the game's playb
 - Other mods (for example a native settings menu) can change these settings with the VISE event `radio_subtitles.set`, and turn the `Insert` shortcut off with `menu_shortcut = false`. The accepted keys are listed in `radio_subtitles.luau`, above `apply_external`.
 - Included languages: original English, European Spanish, French, German, Italian, Brazilian Portuguese, Russian and Hindi. `Auto` tries to detect the game language and may fall back to Spanish.
 - The menu is available in Spanish, English, French, Portuguese, German and Italian; with the game in Russian or Hindi the menu falls back to English.
-- Subtitles appear for dispatch messages and unit replies played by the game. Some pre-recorded agent lines may be missing; combined phrases can contain errors or English words. On-screen duration is estimated from the text.
+- Subtitles appear for dispatch messages and unit replies played by the game. Officers who call in on the police radio use the game's own text, in the game's language; lines the game has no text for are missing. In dispatch messages, combined phrases can contain errors or English words. On-screen duration is estimated from the text.
 
 **Uninstallation**
 1. Close the game and launcher.
