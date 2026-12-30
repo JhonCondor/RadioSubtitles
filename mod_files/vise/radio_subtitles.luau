@@ -721,15 +721,18 @@ end
 -- Officers who call in on the police radio. They speak with their own recorded
 -- voices, not through the dispatch messages that radio_subtitles.asi reads, and
 -- the game has a text for many of these lines in every language it ships. This
--- finds the ones being played over the radio and asks VISE for that text.
--- Read-only: offsets of game build 1.0.2.1, off on any other build.
+-- finds the ones being played over the radio, has the game load the texts of
+-- that voice (it does not do so by itself) and asks VISE for the line.
+-- Offsets of game build 1.0.2.1, only read; off on any other build.
 local OFFICERS = {
     BUILD = 0x6AF783D4, -- link time of the game's executable
     SOUNDS = 0x07BC85C8, -- the pool with every sound of a voice
     SOUND_SIZE = 0x29C,
+    BLOCK = 0xD8, -- the text block of the voice, for HUD::TEXT_BLOCK_REQUEST
     LABEL = 0xDC, -- text label of the line, 0 when the game has none
     VOICE = 0x1A8, -- its voice, with the speaker at +0x40
-    STATE = 0x214, -- 5 while it plays
+    STATE = 0x214, -- 2 to 4 before it plays, 5 while it plays
+    LATE_S = 1.5, -- a text may still come this long after a short line
     BEGAN = 0x248, -- start time, tells two uses of the same place apart
     TAGS = 0x288, -- up to four, and at +0x10 how many
     TAG_EARS = 0xB6435A42, -- police radio, in the player's ears: about the player
@@ -737,7 +740,7 @@ local OFFICERS = {
     base = nil :: number?,
     off = false,
     tries = 0,
-    seen = {} :: { [number]: { began: number, done: boolean, line: string } },
+    seen = {} :: { [number]: any },
 }
 
 function OFFICERS.u64(buf: buffer, at: number): number
@@ -796,30 +799,71 @@ function OFFICERS.air(sound: buffer): string?
     return nil
 end
 
-function OFFICERS.visit(at: number, sound: buffer, air: string)
-    local label, began = buffer.readu32(sound, OFFICERS.LABEL), buffer.readu32(sound, OFFICERS.BEGAN)
-    local line = OFFICERS.seen[at]
-    if line == nil or line.began ~= began then
-        -- Nobody in the world says the dispatch messages: they have no speaker.
-        local voice = vise.memory.read(OFFICERS.u64(sound, OFFICERS.VOICE) + 0x40, 8)
-        local speaker = voice ~= nil and OFFICERS.u64(voice, 0) ~= 0
-        line = { began = began, done = label == 0, line = string.format("label=%08x air=%s speaker=%s", label, air, tostring(speaker)) }
-        OFFICERS.seen[at] = line
-        if label == 0 then
-            vise.log("radio_subtitles officer " .. line.line .. " no label")
+-- The block belongs to this script's request: deleting it here takes nothing
+-- away from the game or from other scripts.
+function OFFICERS.request(block: number)
+    if block ~= 0 then
+        pcall(vise.native.call, "HUD::TEXT_BLOCK_REQUEST" :: any, "u32->b", block)
+    end
+end
+
+function OFFICERS.close(at: number, line: any)
+    OFFICERS.seen[at] = nil
+    if not line.done and line.began ~= nil then
+        vise.log("radio_subtitles officer " .. line.name .. " no text")
+    end
+    for _, other in pairs(OFFICERS.seen) do
+        if other.block == line.block then
+            return
         end
     end
-    if line.done then
+    if line.block ~= 0 then
+        pcall(vise.native.call, "HUD::TEXT_BLOCK_DELETE" :: any, "u32->", line.block)
+    end
+end
+
+function OFFICERS.visit(at: number, sound: buffer, air: string)
+    local label, began = buffer.readu32(sound, OFFICERS.LABEL), buffer.readu32(sound, OFFICERS.BEGAN)
+    local playing = buffer.readu32(sound, OFFICERS.STATE) == 5
+    local line = OFFICERS.seen[at]
+    -- The start time is only set once it plays.
+    if line ~= nil and (line.label ~= label or (line.began ~= nil and line.began ~= began)) then
+        OFFICERS.close(at, line)
+        line = nil
+    end
+    if line == nil then
+        -- Nobody in the world says the dispatch messages: they have no speaker,
+        -- and radio_subtitles.asi already reads them.
+        local voice = vise.memory.read(OFFICERS.u64(sound, OFFICERS.VOICE) + 0x40, 8)
+        if voice == nil or OFFICERS.u64(voice, 0) == 0 then
+            return
+        end
+        local block = buffer.readu32(sound, OFFICERS.BLOCK)
+        line = { label = label, block = block, air = air, done = label == 0, name = string.format("label=%08x block=%08x air=%s", label, block, air) }
+        OFFICERS.seen[at] = line
+        if label == 0 then
+            vise.log("radio_subtitles officer " .. line.name .. " no label")
+        else
+            OFFICERS.request(block)
+        end
+    end
+    if playing and line.began == nil then
+        line.began, line.at = began, NOW
+    end
+    line.last = NOW
+end
+
+function OFFICERS.show(line: any)
+    if line.done or line.began == nil then
         return
     end
-    -- Its text can load a little after the voice: try again while it plays.
-    local text = OFFICERS.text(label)
+    local text = OFFICERS.text(line.label)
     if text == "" then
-        return
+        return -- still loading: try again on the next poll
     end
     line.done = true
-    local show = air == "ears" or CONFIG.all_radio
-    vise.log(string.format("radio_subtitles officer %s shown=%s", line.line, tostring(show)))
+    local show = line.air == "ears" or CONFIG.all_radio
+    vise.log(string.format("radio_subtitles officer %s shown=%s after=%.1f", line.name, tostring(show), NOW - line.at))
     if show then
         push_line(text, true)
         keep_until = NOW + CONFIG.hold_max_s
@@ -838,7 +882,6 @@ function OFFICERS.poll()
     local first, stride = OFFICERS.u64(pool, 0x00), buffer.readu32(pool, 0x08)
     local count, taken = math.min(buffer.readu32(pool, 0x0C), 4096), buffer.readu32(pool, 0x30)
     local states = OFFICERS.u64(pool, 0x28)
-    local live: { [number]: boolean } = {}
     for from = 0, count - 1, 1024 do
         local n = math.min(count - from, 1024)
         local marks_buf = vise.memory.read(states + from * 4, n * 4)
@@ -846,21 +889,23 @@ function OFFICERS.poll()
             if bit32.band(buffer.readu32(marks_buf :: buffer, i * 4), taken) == taken then
                 local at = first + (from + i) * stride
                 local sound = vise.memory.read(at, OFFICERS.SOUND_SIZE)
-                local air = if sound ~= nil and buffer.readu32(sound, OFFICERS.STATE) == 5 then OFFICERS.air(sound) else nil
-                if sound ~= nil and air ~= nil then
-                    live[at] = true
-                    OFFICERS.visit(at, sound, air)
+                local state = if sound ~= nil then buffer.readu32(sound, OFFICERS.STATE) else 0
+                local air = if state >= 2 and state <= 5 then OFFICERS.air(sound :: buffer) else nil
+                if air ~= nil then
+                    OFFICERS.visit(at, sound :: buffer, air)
                 end
             end
         end
     end
+    local over = {}
     for at, line in pairs(OFFICERS.seen) do
-        if not live[at] then
-            if not line.done then
-                vise.log("radio_subtitles officer " .. line.line .. " no text")
-            end
-            OFFICERS.seen[at] = nil
+        OFFICERS.show(line)
+        if line.last < NOW and (line.done or NOW - line.last > OFFICERS.LATE_S) then
+            over[at] = line
         end
+    end
+    for at, line in pairs(over) do
+        OFFICERS.close(at, line)
     end
 end
 
