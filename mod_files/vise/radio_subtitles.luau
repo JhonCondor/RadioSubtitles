@@ -737,6 +737,7 @@ local OFFICERS = {
     TEXTS = 0x0AB44380, -- the loaded text tables
     BLOCKS = 0x0AB44480, -- the text blocks, then at +8 the map from hash to block
     WORDS = 0x03756770, -- what a plain text has as its second function
+    SLICE_S = 0.001,
     LATE_S = 1.5, -- a text may still come this long after a short line
     BEGAN = 0x248, -- start time, tells two uses of the same place apart
     TAGS = 0x288, -- up to four, and at +0x10 how many
@@ -745,6 +746,7 @@ local OFFICERS = {
     base = nil :: number?,
     off = false,
     tries = 0,
+    since = 0, -- when this frame's reading began
     seen = {} :: { [number]: any },
 }
 
@@ -777,7 +779,14 @@ function OFFICERS.ready(): boolean
     return true
 end
 
+-- One read can take some ms where the game keeps its texts: VISE asks Windows about
+-- the memory behind each, and that is one huge area. So a text is read over a few
+-- frames: after SLICE_S of reading, the rest waits for the next one.
 function OFFICERS.read(at: number, size: number): buffer
+    if vise.time.clock() - OFFICERS.since > OFFICERS.SLICE_S then
+        vise.wait(0)
+        OFFICERS.since = vise.time.clock()
+    end
     local got = if at > 0xFFFF then vise.memory.read(at, size) else nil
     return got or error("unreadable", 0)
 end
@@ -971,10 +980,10 @@ function OFFICERS.poll()
             end
         end
     end
-    local over = {}
+    local over, now = {}, NOW -- reading a text can take until a later frame
     for at, line in pairs(OFFICERS.seen) do
         OFFICERS.show(line)
-        if line.last < NOW and (line.done or NOW - line.last > OFFICERS.LATE_S) then
+        if line.last < now and (line.done or now - line.last > OFFICERS.LATE_S) then
             over[at] = line
         end
     end
